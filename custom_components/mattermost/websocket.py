@@ -16,6 +16,9 @@ _LOGGER = logging.getLogger(__name__)
 MIN_BACKOFF_SECONDS = 5
 MAX_BACKOFF_SECONDS = 60
 
+# Sequence number of the authentication request, echoed in the server's reply.
+AUTH_SEQ = 1
+
 
 def _websocket_url(base_url: str) -> str:
     """Derive the wss://.../api/v4/websocket URL from an http(s) base URL."""
@@ -73,18 +76,18 @@ class MattermostWebSocketClient:
         url = _websocket_url(self._base_url)
 
         while not self._stopping:
+            reason: object = "closed by server"
             try:
                 async with aiohttp.ClientSession() as session:
                     async with session.ws_connect(url, ssl=False) as ws:
                         _LOGGER.debug("Connected to Mattermost websocket at %s", url)
                         await ws.send_json(
                             {
-                                "seq": 1,
+                                "seq": AUTH_SEQ,
                                 "action": "authentication_challenge",
                                 "data": {"token": self._token},
                             }
                         )
-                        backoff = MIN_BACKOFF_SECONDS
 
                         async for msg in ws:
                             if self._stopping:
@@ -95,6 +98,15 @@ class MattermostWebSocketClient:
                                 event = json.loads(msg.data)
                             except ValueError:
                                 _LOGGER.debug("Ignoring non-JSON websocket message")
+                                continue
+                            if (
+                                event.get("status") == "OK"
+                                and event.get("seq_reply") == AUTH_SEQ
+                            ):
+                                # Only a successful login resets the backoff: with
+                                # a rejected token the server accepts the
+                                # connection, then closes it without an error.
+                                backoff = MIN_BACKOFF_SECONDS
                                 continue
                             if event.get("event") != "posted":
                                 continue
@@ -107,12 +119,16 @@ class MattermostWebSocketClient:
             except asyncio.CancelledError:
                 raise
             except Exception as err:
-                if self._stopping:
-                    break
-                _LOGGER.warning(
-                    "Mattermost websocket connection lost (%s); reconnecting in %ds",
-                    err,
-                    backoff,
-                )
-                await asyncio.sleep(backoff)
-                backoff = min(backoff * 2, MAX_BACKOFF_SECONDS)
+                reason = err
+
+            # Reached after an error and after a clean close alike, so that a
+            # server that keeps closing the connection is not hammered.
+            if self._stopping:
+                break
+            _LOGGER.warning(
+                "Mattermost websocket connection lost (%s); reconnecting in %ds",
+                reason,
+                backoff,
+            )
+            await asyncio.sleep(backoff)
+            backoff = min(backoff * 2, MAX_BACKOFF_SECONDS)

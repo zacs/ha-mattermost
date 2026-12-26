@@ -156,6 +156,55 @@ async def test_reconnects_with_backoff_on_drop(hass) -> None:
     assert sleep_calls == [5, 10]
 
 
+async def _run_with_clean_closes(hass, messages: list[MagicMock], closes: int):
+    """Run against a server that sends messages, then closes, every time.
+
+    Returns the delays slept between connections, stopping after `closes`.
+    """
+    client = MattermostWebSocketClient(
+        hass, "https://mm.example.com", "tok", AsyncMock()
+    )
+    connections = 0
+
+    class CleanlyClosingWebSocket(FakeWebSocket):
+        async def __aexit__(self, exc_type, exc, tb):
+            return False
+
+    def new_session():
+        nonlocal connections
+        connections += 1
+        if connections > closes:
+            # Reconnected without sleeping: end the loop instead of hanging.
+            client._stopping = True
+        return _patched_session(CleanlyClosingWebSocket(messages, client))
+
+    sleep_calls = []
+
+    async def fake_sleep(seconds):
+        sleep_calls.append(seconds)
+        if len(sleep_calls) >= closes:
+            client._stopping = True
+
+    with (
+        patch("aiohttp.ClientSession", side_effect=new_session),
+        patch("asyncio.sleep", side_effect=fake_sleep),
+    ):
+        await client._run_forever()
+
+    assert connections == closes, "reconnected without backing off"
+    return sleep_calls
+
+
+async def test_backs_off_when_server_closes_before_auth(hass) -> None:
+    """A rejected token is a clean close with no reply; keep backing off."""
+    assert await _run_with_clean_closes(hass, [], closes=3) == [5, 10, 20]
+
+
+async def test_successful_auth_resets_backoff(hass) -> None:
+    auth_ok = _text_msg({"status": "OK", "seq_reply": 1})
+    assert await _run_with_clean_closes(hass, [auth_ok], closes=3) == [5, 5, 5]
+
+
 async def test_stop_prevents_further_reconnects(hass) -> None:
     on_message = AsyncMock()
     client = MattermostWebSocketClient(
