@@ -48,6 +48,12 @@ from .const import (
 
 _LOGGER = logging.getLogger(__name__)
 
+# Added to the error when a channel can't be looked up, whatever the reason.
+SEND_FAILED_HINT = (
+    "Either the Mattermost server is offline, or the bot needs to be added to the "
+    "team and channel."
+)
+
 FILE_PATH_SCHEMA = vol.Schema({vol.Required(CONF_PATH): str})
 
 FILE_URL_SCHEMA = vol.Schema(
@@ -169,7 +175,8 @@ class MattermostMessenger:
         if failed_targets:
             self._async_request_health_refresh()
             raise HomeAssistantError(
-                f"Failed to send message to channels: {', '.join(failed_targets)}"
+                f"Failed to send message to channels: {', '.join(failed_targets)}. "
+                f"{SEND_FAILED_HINT}"
             )
 
     async def async_send_local_file(
@@ -216,7 +223,8 @@ class MattermostMessenger:
         if failed_targets:
             self._async_request_health_refresh()
             raise HomeAssistantError(
-                f"Failed to send file to channels: {', '.join(failed_targets)}"
+                f"Failed to send file to channels: {', '.join(failed_targets)}. "
+                f"{SEND_FAILED_HINT}"
             )
 
     async def async_send_remote_file(
@@ -288,7 +296,8 @@ class MattermostMessenger:
         if failed_targets:
             self._async_request_health_refresh()
             raise HomeAssistantError(
-                f"Failed to send file to channels: {', '.join(failed_targets)}"
+                f"Failed to send file to channels: {', '.join(failed_targets)}. "
+                f"{SEND_FAILED_HINT}"
             )
 
     def _async_request_health_refresh(self) -> None:

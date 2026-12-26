@@ -295,10 +295,10 @@ automation:
    - Check that the Mattermost server URL is accessible from the Home Assistant machine
    - If you recently deleted and recreated this integration, restart Home Assistant to clear cached data
 
-2. **"Could not find channel" error**
-   - Verify the channel name is correct (without #)
-   - Ensure the bot has access to the target channel
-   - Check that the channel exists
+2. **"Failed to send message to channels" or "Could not find channel" error**
+   - Check that the Mattermost server is online
+   - Check that the channel exists and that its name is correct
+   - Add the bot to the team, and to the channel, in Mattermost, or use the channel ID instead of its name. Versions up to 1.2.0 looked for channels across the whole server, so a channel name that worked before may stop working after upgrading
 
 3. **File upload failures**
    - Verify file paths are in Home Assistant's allowed directories

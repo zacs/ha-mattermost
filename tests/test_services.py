@@ -5,7 +5,7 @@ from __future__ import annotations
 from unittest.mock import AsyncMock
 
 import pytest
-from homeassistant.exceptions import ServiceValidationError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 
 from custom_components.mattermost.const import (
     CONF_DEFAULT_CHANNEL,
@@ -104,8 +104,6 @@ async def test_attachments_and_multi_target_partial_failure(hass):
     client.resolve_channel_id.side_effect = resolve_side_effect
     hass.data[DOMAIN] = {"only_entry": {DATA_CLIENT: client, DATA_COORDINATOR: None}}
 
-    from homeassistant.exceptions import HomeAssistantError
-
     with pytest.raises(HomeAssistantError):
         await hass.services.async_call(
             DOMAIN,
@@ -121,6 +119,45 @@ async def test_attachments_and_multi_target_partial_failure(hass):
     client.post_message.assert_awaited_once()
     _, kwargs = client.post_message.call_args
     assert kwargs["props"]["attachments"][0]["author_name"] == "Home Assistant"
+
+
+@pytest.mark.parametrize("file_kind", [None, "path", "url"])
+async def test_failed_channel_error_names_likely_causes(
+    hass, tmp_path, aioclient_mock, file_kind
+):
+    """The error says what to check, and other channels still get the message."""
+    await async_register_services(hass)
+
+    async def resolve_side_effect(target):
+        return CHANNEL_ID if target == "ok" else None
+
+    client = _make_client()
+    client.resolve_channel_id.side_effect = resolve_side_effect
+    hass.data[DOMAIN] = {"only_entry": {DATA_CLIENT: client, DATA_COORDINATOR: None}}
+
+    data = {"message": "hello", "target": ["missing", "ok"]}
+    if file_kind == "path":
+        hass.config.allowlist_external_dirs.add(str(tmp_path))
+        (tmp_path / "test.txt").write_text("data")
+        data["file"] = {"path": str(tmp_path / "test.txt")}
+    elif file_kind == "url":
+        url = "https://files.example.com/test.txt"
+        hass.config.allowlist_external_urls.add("https://files.example.com/")
+        aioclient_mock.get(url, text="data")
+        data["file"] = {"url": url}
+
+    with pytest.raises(HomeAssistantError) as error:
+        await hass.services.async_call(
+            DOMAIN, SERVICE_SEND_MESSAGE, data, blocking=True
+        )
+
+    assert str(error.value) == (
+        f"Failed to send {'file' if file_kind else 'message'} to channels: missing. "
+        "Either the Mattermost server is offline, or the bot needs to be added to "
+        "the team and channel."
+    )
+    sent = client.upload_file if file_kind else client.post_message
+    sent.assert_awaited_once()
 
 
 async def test_omitted_target_defaults_to_entry_default_channel(hass):
