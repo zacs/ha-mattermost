@@ -296,6 +296,7 @@ automation:
    - If you recently deleted and recreated this integration, restart Home Assistant to clear cached data
 
 2. **"Failed to send message to channels" or "Could not find channel" error**
+   - Check the Home Assistant log, which has the exact reason
    - Check that the Mattermost server is online
    - Check that the channel exists and that its name is correct
    - Add the bot to the team, and to the channel, in Mattermost, or use the channel ID instead of its name. Versions up to 1.2.0 looked for channels across the whole server, so a channel name that worked before may stop working after upgrading

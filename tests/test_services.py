@@ -5,6 +5,8 @@ from __future__ import annotations
 from unittest.mock import AsyncMock
 
 import pytest
+from aiohttp import ClientConnectionError
+from aioresponses import aioresponses
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 
 from custom_components.mattermost.const import (
@@ -16,6 +18,8 @@ from custom_components.mattermost.const import (
     SERVICE_SEND_MESSAGE,
 )
 from custom_components.mattermost.services import async_register_services
+
+from .conftest import TEST_URL
 
 CHANNEL_ID = "a" * 26
 
@@ -128,14 +132,18 @@ async def test_failed_channel_error_names_likely_causes(
     """The error says what to check, and other channels still get the message."""
     await async_register_services(hass)
 
-    async def resolve_side_effect(target):
-        return CHANNEL_ID if target == "ok" else None
+    channel_ids = {"missing": None, "refused": "b" * 26, "ok": CHANNEL_ID}
+
+    async def send_side_effect(channel_id, *args, **kwargs):
+        return channel_id == CHANNEL_ID
 
     client = _make_client()
-    client.resolve_channel_id.side_effect = resolve_side_effect
+    client.resolve_channel_id.side_effect = channel_ids.get
+    client.post_message.side_effect = send_side_effect
+    client.upload_file.side_effect = send_side_effect
     hass.data[DOMAIN] = {"only_entry": {DATA_CLIENT: client, DATA_COORDINATOR: None}}
 
-    data = {"message": "hello", "target": ["missing", "ok"]}
+    data = {"message": "hello", "target": ["missing", "refused", "ok"]}
     if file_kind == "path":
         hass.config.allowlist_external_dirs.add(str(tmp_path))
         (tmp_path / "test.txt").write_text("data")
@@ -151,13 +159,37 @@ async def test_failed_channel_error_names_likely_causes(
             DOMAIN, SERVICE_SEND_MESSAGE, data, blocking=True
         )
 
+    kind = "file" if file_kind else "message"
     assert str(error.value) == (
-        f"Failed to send {'file' if file_kind else 'message'} to channels: missing. "
+        f"Failed to send {kind} to channels: missing, refused. "
         "Either the Mattermost server is offline, or the bot needs to be added to "
         "the team and channel."
     )
     sent = client.upload_file if file_kind else client.post_message
-    sent.assert_awaited_once()
+    assert sent.await_args_list[-1].args[0] == CHANNEL_ID
+
+
+@pytest.mark.parametrize(
+    "response",
+    [{"status": 403}, {"exception": ClientConnectionError("offline")}],
+    ids=["not-allowed", "offline"],
+)
+async def test_channel_id_target_reports_failure(hass, mattermost_client, response):
+    """Channel IDs skip the lookup, so the post itself has to report failures."""
+    await async_register_services(hass)
+    hass.data[DOMAIN] = {
+        "only_entry": {DATA_CLIENT: mattermost_client, DATA_COORDINATOR: None}
+    }
+
+    with aioresponses() as mocked:
+        mocked.post(f"{TEST_URL}/api/v4/posts", **response)
+        with pytest.raises(HomeAssistantError, match=f"to channels: {CHANNEL_ID}"):
+            await hass.services.async_call(
+                DOMAIN,
+                SERVICE_SEND_MESSAGE,
+                {"message": "hello", "target": [CHANNEL_ID]},
+                blocking=True,
+            )
 
 
 async def test_omitted_target_defaults_to_entry_default_channel(hass):

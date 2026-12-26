@@ -48,7 +48,8 @@ from .const import (
 
 _LOGGER = logging.getLogger(__name__)
 
-# Added to the error when a channel can't be looked up, whatever the reason.
+# Added to the error when a channel can't be looked up or a message is refused. The
+# log has the exact reason.
 SEND_FAILED_HINT = (
     "Either the Mattermost server is offline, or the bot needs to be added to the "
     "team and channel."
@@ -166,7 +167,10 @@ class MattermostMessenger:
                         "attachments": self._process_attachments(attachments)
                     }
 
-                await self._client.post_message(channel_id, full_message, **post_kwargs)
+                if not await self._client.post_message(
+                    channel_id, full_message, **post_kwargs
+                ):
+                    failed_targets.append(target)
 
             except Exception as err:
                 _LOGGER.error("Failed to send message to %s: %s", target, err)
@@ -212,9 +216,10 @@ class MattermostMessenger:
                     post_kwargs["props"] = {
                         "attachments": self._process_attachments(attachments)
                     }
-                await self._client.upload_file(
+                if not await self._client.upload_file(
                     channel_id, file_path, full_message, **post_kwargs
-                )
+                ):
+                    failed_targets.append(target)
 
             except Exception as err:
                 _LOGGER.error("Failed to send file to %s: %s", target, err)
@@ -280,9 +285,10 @@ class MattermostMessenger:
                         post_kwargs["props"] = {
                             "attachments": self._process_attachments(attachments)
                         }
-                    await self._client.upload_file(
+                    if not await self._client.upload_file(
                         channel_id, temp_file_path, full_message, **post_kwargs
-                    )
+                    ):
+                        failed_targets.append(target)
                 finally:
                     try:
                         os.unlink(temp_file_path)
