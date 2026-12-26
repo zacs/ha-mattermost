@@ -68,13 +68,24 @@ class MattermostFlowHandler(ConfigFlow, domain=DOMAIN):
             if error is not None:
                 errors["base"] = error
             elif info is not None:
-                await self.async_set_unique_id(
-                    f"{user_input[CONF_URL]}_{user_input[CONF_API_KEY][:8]}"
-                )
+                unique_id = f"{user_input[CONF_URL]}_{user_input[CONF_API_KEY][:8]}"
+                existing_entry = await self.async_set_unique_id(unique_id)
                 if is_reconfigure:
-                    self._abort_if_unique_id_mismatch()
+                    entry = self._get_reconfigure_entry()
+                    # The unique ID is derived from the URL and token, so it is
+                    # expected to change here. Only refuse to proceed if the new
+                    # values belong to a different, already configured entry.
+                    if existing_entry and existing_entry.entry_id != entry.entry_id:
+                        return self.async_abort(reason="already_configured")
+                    # Keep the hostname in the title current, but leave a title
+                    # the user (or an older version) chose alone.
+                    title = entry.title
+                    if title == _title_for(entry.data[CONF_URL]):
+                        title = _title_for(user_input[CONF_URL])
                     return self.async_update_reload_and_abort(
-                        self._get_reconfigure_entry(),
+                        entry,
+                        unique_id=unique_id,
+                        title=title,
                         data_updates=user_input,
                     )
                 self._abort_if_unique_id_configured()
