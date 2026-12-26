@@ -38,15 +38,21 @@ class MattermostAssistBridge:
 
     async def async_setup(self) -> None:
         """Fetch the bot's own identity and start the websocket listener."""
-        user_data = await self._client.get_me()
-        if user_data is not None:
-            self._bot_user_id = user_data.get("id")
-            bot_username = user_data.get("username")
-            if bot_username:
-                self._mention_re = re.compile(
-                    rf"@{re.escape(bot_username)}\b", re.IGNORECASE
-                )
+        await self._async_load_identity()
         self._ws_client.async_start()
+
+    async def _async_load_identity(self) -> bool:
+        """Look up the bot's own user ID and username; return True if known."""
+        user_data = await self._client.get_me()
+        if user_data is None or not user_data.get("id"):
+            return False
+        self._bot_user_id = user_data["id"]
+        bot_username = user_data.get("username")
+        if bot_username:
+            self._mention_re = re.compile(
+                rf"@{re.escape(bot_username)}\b", re.IGNORECASE
+            )
+        return True
 
     async def async_unload(self) -> None:
         """Stop the websocket listener."""
@@ -64,7 +70,16 @@ class MattermostAssistBridge:
         if not post:
             return
 
-        if self._bot_user_id and post.get("user_id") == self._bot_user_id:
+        # Without our own user ID we can't recognize our own posts, and would
+        # reply to our replies forever. If the lookup failed at setup, retry it
+        # now, and drop the message if it still fails.
+        if self._bot_user_id is None and not await self._async_load_identity():
+            _LOGGER.warning(
+                "Ignoring Mattermost message: the bot's own user is not known yet"
+            )
+            return
+
+        if post.get("user_id") == self._bot_user_id:
             return  # Ignore our own posts (avoid reply loops).
 
         message = post.get("message", "")

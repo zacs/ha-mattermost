@@ -135,6 +135,44 @@ async def test_self_authored_posts_always_ignored(bridge, mock_client):
     mock_client.post_message.assert_not_awaited()
 
 
+async def test_messages_dropped_while_bot_identity_unknown(bridge, mock_client):
+    """Without our own user ID, our replies would be relayed back to Assist."""
+    mock_client.get_me.return_value = None
+    await bridge.async_setup()
+    event = _post_event(user_id=BOT_USER_ID, message="hello", channel_type="D")
+
+    with patch(
+        "custom_components.mattermost.assist_bridge.conversation.async_converse",
+        new=AsyncMock(),
+    ) as converse:
+        await bridge._async_handle_posted_event(event)
+
+    converse.assert_not_awaited()
+    mock_client.post_message.assert_not_awaited()
+
+
+async def test_bot_identity_lookup_retried_on_message(bridge, mock_client):
+    """A failed lookup at setup recovers with the first message that succeeds."""
+    identity = mock_client.get_me.return_value
+    mock_client.get_me.side_effect = [None, identity]
+    await bridge.async_setup()
+    assert bridge._bot_user_id is None
+
+    with patch(
+        "custom_components.mattermost.assist_bridge.conversation.async_converse",
+        new=AsyncMock(return_value=_mock_converse_result("hi")),
+    ) as converse:
+        await bridge._async_handle_posted_event(
+            _post_event(user_id="someone-else", message="hello", channel_type="D")
+        )
+        await bridge._async_handle_posted_event(
+            _post_event(user_id=BOT_USER_ID, message="hi", channel_type="D")
+        )
+
+    converse.assert_awaited_once()
+    mock_client.post_message.assert_awaited_once_with("chan1", "hi")
+
+
 async def test_reply_goes_to_incoming_channel_id_no_resolve(bridge, mock_client):
     await bridge.async_setup()
     event = _post_event(
