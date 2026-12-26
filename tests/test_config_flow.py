@@ -13,12 +13,11 @@ from custom_components.mattermost.const import DOMAIN
 from .conftest import TEST_CHANNEL, TEST_TOKEN, TEST_URL
 
 PING_URL = f"{TEST_URL}/api/v4/system/ping"
-CONFIG_CLIENT_URL = f"{TEST_URL}/api/v4/config/client"
+USERS_ME_URL = f"{TEST_URL}/api/v4/users/me"
 
 
 def _mock_successful_connect(mocked: aioresponses) -> None:
-    mocked.get(PING_URL, status=200, payload={})
-    mocked.get(CONFIG_CLIENT_URL, status=200, payload={})
+    _mock_successful_connect_for(mocked, TEST_URL)
 
 
 async def test_user_flow_creates_entry_with_host_title(hass):
@@ -194,8 +193,42 @@ async def test_invalid_auth_error(hass, mock_config_entry, is_reconfigure):
 
     with aioresponses() as mocked:
         mocked.get(PING_URL, status=200, payload={})
-        mocked.get(CONFIG_CLIENT_URL, status=401, body="unauthorized")
-        mocked.get(f"{TEST_URL}/api/v4/hooks/incoming", status=401, body="unauthorized")
+        # Mattermost 11 answers 200 here whatever the token, so it proves nothing.
+        mocked.get(f"{TEST_URL}/api/v4/config/client", status=200, payload={})
+        mocked.get(USERS_ME_URL, status=401, body="unauthorized")
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            {
+                "url": TEST_URL,
+                "api_key": "mistyped-token",
+                "default_channel": TEST_CHANNEL,
+            },
+        )
+
+    assert result["type"] == FlowResultType.FORM
+    assert result["errors"]["base"] == "invalid_auth"
+    if is_reconfigure:
+        # A mistyped token must not replace the working one.
+        assert mock_config_entry.data["api_key"] == TEST_TOKEN
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        {"status": 500, "body": "oops"},
+        {"status": 200, "body": "<html>login</html>", "content_type": "text/html"},
+        {"status": 200, "payload": {}},
+    ],
+    ids=["server-error", "not-json", "no-user"],
+)
+async def test_unverifiable_token_is_not_accepted(hass, response):
+    """Anything but the bot's own user record leaves the token unproven."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    with aioresponses() as mocked:
+        mocked.get(PING_URL, status=200, payload={})
+        mocked.get(USERS_ME_URL, **response)
         result = await hass.config_entries.flow.async_configure(
             result["flow_id"],
             {
@@ -206,7 +239,7 @@ async def test_invalid_auth_error(hass, mock_config_entry, is_reconfigure):
         )
 
     assert result["type"] == FlowResultType.FORM
-    assert result["errors"]["base"] == "invalid_auth"
+    assert result["errors"]["base"] == "cannot_connect"
 
 
 async def test_two_entries_get_distinguishable_titles(hass):
@@ -249,4 +282,4 @@ async def test_two_entries_get_distinguishable_titles(hass):
 
 def _mock_successful_connect_for(mocked: aioresponses, base_url: str) -> None:
     mocked.get(f"{base_url}/api/v4/system/ping", status=200, payload={})
-    mocked.get(f"{base_url}/api/v4/config/client", status=200, payload={})
+    mocked.get(f"{base_url}/api/v4/users/me", status=200, payload={"id": "bot-id"})

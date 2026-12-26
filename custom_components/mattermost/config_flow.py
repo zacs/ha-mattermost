@@ -144,36 +144,23 @@ class MattermostFlowHandler(ConfigFlow, domain=DOMAIN):
                 except Exception:
                     return "cannot_connect", None
 
-                # Test bot token authentication
-                headers = {"Authorization": f"Bearer {token}"}
-                config_url = f"{base_url}/api/v4/config/client"
-
+                # Test the token. This must use an endpoint that requires a login:
+                # others, such as /config/client, answer 200 for any token.
                 async with session.get(
-                    config_url,
-                    headers=headers,
+                    f"{base_url}/api/v4/users/me",
+                    headers={"Authorization": f"Bearer {token}"},
                     timeout=aiohttp.ClientTimeout(total=10),
                     ssl=False,
                 ) as response:
-                    if response.status == 200:
-                        server_name = f"Bot@{parsed_url.hostname}"
-                        return None, {"server": server_name}
-                    elif response.status == 401:
+                    if response.status in (401, 403):
                         return "invalid_auth", None
+                    if response.status != 200:
+                        return "cannot_connect", None
+                    user = await response.json()
+                    if not user.get("id"):
+                        return "cannot_connect", None
 
-                # If config endpoint fails, try webhooks (bots often have webhook permissions)
-                webhooks_url = f"{base_url}/api/v4/hooks/incoming"
-                async with session.get(
-                    webhooks_url,
-                    headers=headers,
-                    timeout=aiohttp.ClientTimeout(total=10),
-                    ssl=False,
-                ) as response:
-                    if response.status in (200, 403):
-                        # 403 means authenticated but no permission - token is valid!
-                        server_name = f"Bot@{parsed_url.hostname}"
-                        return None, {"server": server_name}
-
-                return "invalid_auth", None
+                return None, {"server": f"Bot@{parsed_url.hostname}"}
 
         except aiohttp.ClientError:
             return "cannot_connect", None
