@@ -87,7 +87,7 @@ This is the simplest path for basic notifications. For channel targeting, attach
 
 ### `mattermost.send_message` Service
 
-`mattermost.send_message` has full feature parity with `notify.mattermost` (see examples further down — every `notify.mattermost` example in this README works identically as `mattermost.send_message`, just swap the action name) and can be used outside of notification contexts too. `target` is optional and defaults to the server's configured default channel if omitted. If you have more than one Mattermost server configured, pass `config_entry_id` to select which one:
+`mattermost.send_message` can do everything `notify.mattermost` can, and can be used outside of notification contexts too. `target` is optional and defaults to the server's configured default channel if omitted. If you have more than one Mattermost server configured, pass `config_entry_id` to select which one:
 
 ```yaml
 action: mattermost.send_message
@@ -96,6 +96,21 @@ data:
   message: "Hello from Home Assistant!"
   target: "general"
 ```
+
+To send a file or attachments, put `file` or `attachments` directly under `data`:
+
+```yaml
+action: mattermost.send_message
+data:
+  message: "Security camera snapshot"
+  target: "security"
+  file:
+    path: "/config/www/camera_snapshot.jpg"
+```
+
+#### Switching from `notify.mattermost`
+
+For text messages, just change the action name. For files and attachments, also move `file` and `attachments` out of the inner `data` block that `notify.mattermost` uses, as shown above; `mattermost.send_message` rejects a nested `data`. The examples further down use the `notify.mattermost` layout.
 
 ### Legacy `notify.mattermost` (deprecated)
 
