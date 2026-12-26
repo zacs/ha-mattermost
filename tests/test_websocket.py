@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import aiohttp
+import pytest
+from aiohttp import web
 
 from custom_components.mattermost.websocket import (
     MattermostWebSocketClient,
@@ -99,8 +102,13 @@ async def test_posted_events_forwarded(hass) -> None:
     )
     fake_ws = FakeWebSocket([_text_msg(event)], client)
 
+    handled = asyncio.Event()
+    on_message.side_effect = lambda _: handled.set()
+
     with patch("aiohttp.ClientSession", return_value=_patched_session(fake_ws)):
-        await client._run_forever()
+        client.async_start()
+        await asyncio.wait_for(handled.wait(), timeout=5)
+        await client.async_stop()
 
     on_message.assert_awaited_once_with(event)
 
@@ -116,7 +124,7 @@ async def test_non_posted_events_ignored(hass) -> None:
     with patch("aiohttp.ClientSession", return_value=_patched_session(fake_ws)):
         await client._run_forever()
 
-    on_message.assert_not_awaited()
+    assert client._events.empty()
 
 
 async def test_reconnects_with_backoff_on_drop(hass) -> None:
@@ -244,3 +252,94 @@ async def test_async_stop_cancels_background_task(hass) -> None:
         await client.async_stop()
 
     assert client._task is None
+    assert client._worker is None
+
+
+@pytest.fixture
+def fast_heartbeat():
+    """Shorten the heartbeat (pong deadline 0.25s) and skip the backoff delay."""
+    module = "custom_components.mattermost.websocket"
+    with (
+        patch(f"{module}.HEARTBEAT_SECONDS", 0.5),
+        patch(f"{module}.MIN_BACKOFF_SECONDS", 0),
+    ):
+        yield
+
+
+async def test_heartbeat_reconnects_when_server_goes_silent(
+    hass, socket_enabled, aiohttp_server, fast_heartbeat
+) -> None:
+    """A connection that dies without being closed is noticed and replaced."""
+    reconnected = asyncio.Event()
+    connections = 0
+
+    async def handler(request):
+        nonlocal connections
+        connections += 1
+        ws = web.WebSocketResponse()
+        await ws.prepare(request)
+        if connections == 1:
+            await reconnected.wait()  # Not reading, so pings go unanswered.
+        else:
+            reconnected.set()
+            await ws.receive()
+        return ws
+
+    app = web.Application()
+    app.router.add_get("/api/v4/websocket", handler)
+    server = await aiohttp_server(app)
+
+    client = MattermostWebSocketClient(
+        hass, str(server.make_url("")).rstrip("/"), "tok", AsyncMock()
+    )
+    client.async_start()
+    try:
+        await asyncio.wait_for(reconnected.wait(), timeout=10)
+    finally:
+        reconnected.set()
+        await client.async_stop()
+
+
+async def test_slow_handler_keeps_connection_and_order(
+    hass, socket_enabled, aiohttp_server, fast_heartbeat
+) -> None:
+    """Waiting on a slow conversation agent must not trip the heartbeat."""
+    connections = 0
+
+    async def handler(request):
+        nonlocal connections
+        connections += 1
+        ws = web.WebSocketResponse()
+        await ws.prepare(request)
+        for number in (1, 2):
+            await ws.send_json({"event": "posted", "data": {"number": number}})
+        async for _ in ws:
+            pass
+        return ws
+
+    app = web.Application()
+    app.router.add_get("/api/v4/websocket", handler)
+    server = await aiohttp_server(app)
+
+    handled = []
+    done = asyncio.Event()
+
+    async def on_message(event):
+        number = event["data"]["number"]
+        if number == 1:
+            await asyncio.sleep(1.5)  # Three heartbeat intervals.
+        handled.append(number)
+        if number == 2:
+            done.set()
+
+    client = MattermostWebSocketClient(
+        hass, str(server.make_url("")).rstrip("/"), "tok", on_message
+    )
+    client.async_start()
+    try:
+        await asyncio.wait_for(done.wait(), timeout=10)
+    finally:
+        await client.async_stop()
+
+    assert handled == [1, 2]
+    assert connections == 1
