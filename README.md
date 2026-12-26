@@ -29,7 +29,7 @@ This Home Assistant custom component lets you send notification to Mattermost se
 ## Requirements
 
 - Home Assistant 2024.12 or newer
-- A Mattermost server running 11.x
+- A Mattermost server running 10.x or 11.x
 - A token (bot or personal) with appropriate (`post:all` or `post:#channel`) permissions
 
 ## Setup

@@ -51,12 +51,17 @@ class MattermostHTTPClient:
         }
 
     async def test_connection(self) -> bool:
-        """Test if the connection and authentication work."""
+        """Test if the connection and authentication work.
+
+        Reachability is checked with /system/ping rather than /config/client,
+        which answers 501 on Mattermost 10.x and older unless it is given a
+        legacy format parameter.
+        """
         async with aiohttp.ClientSession() as session:
             try:
                 # First test basic connectivity
                 async with session.get(
-                    f"{self.base_url}/api/v4/config/client",
+                    f"{self.base_url}/api/v4/system/ping",
                     headers={"Content-Type": "application/json"},
                     timeout=aiohttp.ClientTimeout(total=10),
                     ssl=False,

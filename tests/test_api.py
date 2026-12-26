@@ -101,7 +101,21 @@ class TestConnectionAndMessaging:
 
     async def test_connection_success(self, mattermost_client) -> None:
         with aioresponses() as mocked:
-            mocked.get(f"{TEST_URL}/api/v4/config/client", status=200, payload={})
+            mocked.get(f"{TEST_URL}/api/v4/system/ping", status=200, payload={})
+            mocked.get(
+                f"{TEST_URL}/api/v4/users/me",
+                status=200,
+                payload={"username": "bot", "is_bot": True},
+            )
+            assert await mattermost_client.test_connection() is True
+
+    async def test_connection_does_not_need_client_config(
+        self, mattermost_client
+    ) -> None:
+        """Mattermost 10.x answers 501 for /config/client; that isn't an outage."""
+        with aioresponses() as mocked:
+            mocked.get(f"{TEST_URL}/api/v4/system/ping", status=200, payload={})
+            mocked.get(f"{TEST_URL}/api/v4/config/client", status=501, body="nope")
             mocked.get(
                 f"{TEST_URL}/api/v4/users/me",
                 status=200,
@@ -111,13 +125,13 @@ class TestConnectionAndMessaging:
 
     async def test_connection_failure_bad_auth(self, mattermost_client) -> None:
         with aioresponses() as mocked:
-            mocked.get(f"{TEST_URL}/api/v4/config/client", status=200, payload={})
+            mocked.get(f"{TEST_URL}/api/v4/system/ping", status=200, payload={})
             mocked.get(f"{TEST_URL}/api/v4/users/me", status=401, body="unauthorized")
             assert await mattermost_client.test_connection() is False
 
     async def test_connection_failure_unreachable(self, mattermost_client) -> None:
         with aioresponses() as mocked:
-            mocked.get(f"{TEST_URL}/api/v4/config/client", status=500, body="oops")
+            mocked.get(f"{TEST_URL}/api/v4/system/ping", status=500, body="oops")
             assert await mattermost_client.test_connection() is False
 
     async def test_post_message_full_flow(self, mattermost_client) -> None:
